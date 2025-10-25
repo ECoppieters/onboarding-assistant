@@ -1,0 +1,409 @@
+{% extends "base.html" %}
+
+{% block title %}Screen Recording{% endblock %}
+
+{% block content %}
+<div class="container mt-4">
+    <div class="row">
+        <div class="col-md-12">
+            <h2 class="mb-4">
+                <i class="fas fa-video"></i> Screen Recording with UI Element Capture
+            </h2>
+            
+            <!-- Recording Controls -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <h5 class="mb-0">Recording Controls</h5>
+                </div>
+                <div class="card-body">
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="recording-controls">
+                                <button id="startRecording" class="btn btn-success btn-lg">
+                                    <i class="fas fa-play"></i> Start Recording
+                                </button>
+                                <button id="stopRecording" class="btn btn-danger btn-lg" disabled>
+                                    <i class="fas fa-stop"></i> Stop Recording
+                                </button>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="recording-status">
+                                <div class="status-indicator">
+                                    <span id="statusText" class="badge badge-secondary">Ready</span>
+                                </div>
+                                <div class="recording-info mt-2">
+                                    <small class="text-muted">
+                                        Duration: <span id="duration">00:00</span> | 
+                                        Elements: <span id="elementCount">0</span>
+                                    </small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Export Section -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <h5 class="mb-0">Export Recording</h5>
+                </div>
+                <div class="card-body">
+                    <form id="exportForm">
+                        <div class="form-group">
+                            <label for="filename">Filename (without .json extension):</label>
+                            <input type="text" class="form-control" id="filename" 
+                                   placeholder="my_recording" required>
+                            <small class="form-text text-muted">
+                                Only alphanumeric characters, underscores, and hyphens are allowed.
+                            </small>
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="exportBtn">
+                            <i class="fas fa-download"></i> Export to JSON
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- Recording Files -->
+            <div class="card">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0">Recording Files</h5>
+                    <button class="btn btn-sm btn-outline-primary" id="refreshFiles">
+                        <i class="fas fa-sync"></i> Refresh
+                    </button>
+                </div>
+                <div class="card-body">
+                    <div id="filesList">
+                        <div class="text-center text-muted">
+                            <i class="fas fa-spinner fa-spin"></i> Loading files...
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Status Modal -->
+<div class="modal fade" id="statusModal" tabindex="-1" role="dialog">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Recording Status</h5>
+                <button type="button" class="close" data-dismiss="modal">
+                    <span>&times;</span>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div id="statusContent"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Alert Container -->
+<div id="alertContainer" class="position-fixed" style="top: 20px; right: 20px; z-index: 1050;"></div>
+
+<style>
+.recording-controls button {
+    margin-right: 10px;
+    margin-bottom: 10px;
+}
+
+.status-indicator {
+    text-align: center;
+}
+
+.recording-info {
+    text-align: center;
+}
+
+.file-item {
+    border: 1px solid #dee2e6;
+    border-radius: 5px;
+    padding: 10px;
+    margin-bottom: 10px;
+    background-color: #f8f9fa;
+}
+
+.file-item:hover {
+    background-color: #e9ecef;
+}
+
+.file-actions {
+    margin-top: 10px;
+}
+
+.recording-active {
+    animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+    0% { opacity: 1; }
+    50% { opacity: 0.5; }
+    100% { opacity: 1; }
+}
+</style>
+
+<script>
+class RecordingManager {
+    constructor() {
+        this.isRecording = false;
+        this.recordingStartTime = null;
+        this.intervalId = null;
+        this.initializeEventListeners();
+        this.loadFiles();
+        this.updateUI(); // Initialize button states
+    }
+
+    initializeEventListeners() {
+        console.log('Initializing event listeners...');
+        const startBtn = document.getElementById('startRecording');
+        const stopBtn = document.getElementById('stopRecording');
+        const exportForm = document.getElementById('exportForm');
+        const refreshBtn = document.getElementById('refreshFiles');
+        
+        if (startBtn) {
+            startBtn.addEventListener('click', () => this.startRecording());
+            console.log('Start button event listener attached');
+        } else {
+            console.error('Start button not found!');
+        }
+        
+        if (stopBtn) {
+            stopBtn.addEventListener('click', () => this.stopRecording());
+            console.log('Stop button event listener attached');
+        }
+        
+        if (exportForm) {
+            exportForm.addEventListener('submit', (e) => this.exportRecording(e));
+            console.log('Export form event listener attached');
+        }
+        
+        if (refreshBtn) {
+            refreshBtn.addEventListener('click', () => this.loadFiles());
+            console.log('Refresh button event listener attached');
+        }
+    }
+
+    async startRecording() {
+        console.log('Start recording button clicked!');
+        try {
+            console.log('Sending request to /recording/start...');
+            const response = await fetch('/recording/start', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                }
+            });
+            
+            console.log('Response received:', response.status);
+            const result = await response.json();
+            console.log('Result:', result);
+            
+            if (result.success) {
+                this.isRecording = true;
+                this.recordingStartTime = new Date();
+                this.updateUI();
+                this.startDurationTimer();
+                this.showAlert('Recording started successfully!', 'success');
+            } else {
+                this.showAlert(result.message, 'danger');
+            }
+        } catch (error) {
+            console.error('Error in startRecording:', error);
+            this.showAlert('Error starting recording: ' + error.message, 'danger');
+        }
+    }
+
+    async stopRecording() {
+        try {
+            const response = await fetch('/recording/stop', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                }
+            });
+            
+            const result = await response.json();
+            
+            if (result.success) {
+                this.isRecording = false;
+                this.recordingStartTime = null;
+                this.updateUI();
+                this.stopDurationTimer();
+                this.showAlert('Recording stopped successfully!', 'success');
+                this.loadFiles(); // Refresh files list
+            } else {
+                this.showAlert(result.message, 'danger');
+            }
+        } catch (error) {
+            this.showAlert('Error stopping recording: ' + error.message, 'danger');
+        }
+    }
+
+    async exportRecording(event) {
+        event.preventDefault();
+        
+        const filename = document.getElementById('filename').value.trim();
+        if (!filename) {
+            this.showAlert('Please enter a filename', 'warning');
+            return;
+        }
+
+        try {
+            const response = await fetch('/recording/export', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ filename: filename })
+            });
+            
+            const result = await response.json();
+            
+            if (result.success) {
+                this.showAlert('Recording exported successfully!', 'success');
+                document.getElementById('filename').value = '';
+                this.loadFiles(); // Refresh files list
+            } else {
+                this.showAlert(result.message, 'danger');
+            }
+        } catch (error) {
+            this.showAlert('Error exporting recording: ' + error.message, 'danger');
+        }
+    }
+
+    async loadFiles() {
+        try {
+            const response = await fetch('/recording/files');
+            const result = await response.json();
+            
+            if (result.success) {
+                this.displayFiles(result.files);
+            } else {
+                this.showAlert('Error loading files: ' + result.message, 'danger');
+            }
+        } catch (error) {
+            this.showAlert('Error loading files: ' + error.message, 'danger');
+        }
+    }
+
+    displayFiles(files) {
+        const filesList = document.getElementById('filesList');
+        
+        if (files.length === 0) {
+            filesList.innerHTML = '<div class="text-center text-muted">No recording files found</div>';
+            return;
+        }
+
+        filesList.innerHTML = files.map(file => `
+            <div class="file-item">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div>
+                        <strong>${file.filename}</strong>
+                        <br>
+                        <small class="text-muted">
+                            Size: ${this.formatFileSize(file.size)} | 
+                            Created: ${new Date(file.created * 1000).toLocaleString()}
+                        </small>
+                    </div>
+                    <div class="file-actions">
+                        <a href="/recording/download/${file.filename}" class="btn btn-sm btn-primary">
+                            <i class="fas fa-download"></i> Download
+                        </a>
+                    </div>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    formatFileSize(bytes) {
+        if (bytes === 0) return '0 Bytes';
+        const k = 1024;
+        const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    }
+
+    updateUI() {
+        const startBtn = document.getElementById('startRecording');
+        const stopBtn = document.getElementById('stopRecording');
+        const exportBtn = document.getElementById('exportBtn');
+        const statusText = document.getElementById('statusText');
+        const statusIndicator = document.querySelector('.status-indicator');
+
+        if (this.isRecording) {
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+            exportBtn.disabled = true;
+            statusText.textContent = 'Recording';
+            statusText.className = 'badge badge-danger recording-active';
+        } else {
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            exportBtn.disabled = false;
+            statusText.textContent = 'Ready';
+            statusText.className = 'badge badge-secondary';
+        }
+    }
+
+    startDurationTimer() {
+        this.intervalId = setInterval(() => {
+            if (this.isRecording && this.recordingStartTime) {
+                const duration = Math.floor((new Date() - this.recordingStartTime) / 1000);
+                document.getElementById('duration').textContent = this.formatDuration(duration);
+            }
+        }, 1000);
+    }
+
+    stopDurationTimer() {
+        if (this.intervalId) {
+            clearInterval(this.intervalId);
+            this.intervalId = null;
+        }
+        document.getElementById('duration').textContent = '00:00';
+    }
+
+    formatDuration(seconds) {
+        const mins = Math.floor(seconds / 60);
+        const secs = seconds % 60;
+        return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    }
+
+    showAlert(message, type) {
+        const alertContainer = document.getElementById('alertContainer');
+        const alertId = 'alert-' + Date.now();
+        
+        const alertHtml = `
+            <div id="${alertId}" class="alert alert-${type} alert-dismissible fade show" role="alert">
+                ${message}
+                <button type="button" class="close" data-dismiss="alert">
+                    <span>&times;</span>
+                </button>
+            </div>
+        `;
+        
+        alertContainer.insertAdjacentHTML('beforeend', alertHtml);
+        
+        // Auto-dismiss after 5 seconds
+        setTimeout(() => {
+            const alert = document.getElementById(alertId);
+            if (alert) {
+                alert.remove();
+            }
+        }, 5000);
+    }
+}
+
+// Initialize the recording manager when the page loads
+document.addEventListener('DOMContentLoaded', () => {
+    new RecordingManager();
+});
+</script>
+{% endblock %}
